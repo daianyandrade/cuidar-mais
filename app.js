@@ -1,5 +1,5 @@
 import { DEMO_STORAGE_KEY, acknowledgeReminderUnderstanding, addAppointment, addFamilyContact, addMedication, addPresentationExamples, addSimulationCallEvent, addSimulationCallRecord, calculateSchedule, createDemoState, getMedication, getNextScheduledReminder, getReminderCount, updateCallRecipient, updateMedication, updateReferenceUbs } from './demo-state.js?v=51';
-import { createMenuReading, createVoiceResponse, familyCallQuestion, findSpokenFamilyContacts, identifyVoiceCommand, isReminderUnderstood, normalizeText } from './voice-assistant.js?v=53';
+import { createMenuReading, createVoiceResponse, familyCallQuestion, findSpokenFamilyContacts, identifyVoiceCommand, isReminderUnderstood, normalizeText } from './voice-assistant.js?v=55';
 
 const fontToggle = document.querySelector('[data-font-toggle]');
 const toast = document.querySelector('.toast');
@@ -178,7 +178,10 @@ function stopMenuVoiceRecognition(message = '') {
 
 function menuDestinationFor(transcript) {
   const command = String(transcript).toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[.,!?]/g, '').trim();
-  if (/\b(ligar|chamar)\b.*\b(bombeiro|bombeiros)\b/.test(command)) return 'emergency-dial';
+  const intent = identifyVoiceCommand(transcript);
+  if (intent === 'cancel-call') return null;
+  if (intent === 'emergency-call') return 'emergency-dial';
+  if (intent === 'samu-call') return 'samu-dial';
   if (/\b(encontrar|buscar)\b.*\b(medicamento|medicamentos|remedio|remedios)\b/.test(command) || /\b(unidade|unidades)\b/.test(command)) return 'finder';
   if (/\b(medicamento|medicamentos|remedio|remedios)\b/.test(command)) return 'medications';
   if (/\b(consulta|consultas|agenda|exame|exames)\b/.test(command)) return 'consultations';
@@ -187,8 +190,8 @@ function menuDestinationFor(transcript) {
   return null;
 }
 
-function openEmergencyDialer() {
-  window.location.href = 'tel:193';
+function openEmergencyDialer(number = '193') {
+  window.location.href = number === '192' ? 'tel:192' : 'tel:193';
 }
 
 function openVoiceMenuDestination(destination) {
@@ -196,6 +199,11 @@ function openVoiceMenuDestination(destination) {
   if (destination === 'emergency-dial') {
     setVoiceMenuStatus('Abrindo o discador para o Corpo de Bombeiros, 193.', false);
     openEmergencyDialer();
+    return;
+  }
+  if (destination === 'samu-dial') {
+    setVoiceMenuStatus('Abrindo o discador para o SAMU, 192.', false);
+    openEmergencyDialer('192');
     return;
   }
   if (destination === 'finder') {
@@ -393,13 +401,24 @@ function confirmAssistantUbsCall() {
 
 function handleAssistantTranscript(transcript, { confirmationOnly = false } = {}) {
   const intent = identifyVoiceCommand(transcript);
+  if (intent === 'emergency-call' || intent === 'samu-call') {
+    const answer = createVoiceResponse(state, intent);
+    pendingAssistantAction = null;
+    showAssistantResponse(answer);
+    setVoiceMenuStatus(answer.text, false);
+    voiceAssistantCallLink.href = `tel:${answer.emergencyNumber}`;
+    voiceAssistantCallLink.textContent = `Abrir discador para ${answer.emergencyNumber}`;
+    voiceAssistantCallLink.hidden = false;
+    openEmergencyDialer(answer.emergencyNumber);
+    return;
+  }
   if (pendingAssistantAction === 'family-call') {
     if (!(state.familyContacts ?? []).some((contact) => String(contact.name || '').trim())) {
       pendingAssistantAction = null;
       speakAssistantResponse({ text: familyCallQuestion([]) });
       return;
     }
-    if (/^(cancelar|cancela|nao|nao quero|desistir)$/.test(normalizeText(transcript))) {
+    if (intent === 'cancel-call' || normalizeText(transcript) === 'desistir') {
       pendingAssistantAction = null;
       speakAssistantResponse({ text: 'Ligação cancelada.' });
       return;
@@ -451,13 +470,6 @@ function handleAssistantTranscript(transcript, { confirmationOnly = false } = {}
     return;
   }
   const answer = createVoiceResponse(state, intent, { now: new Date(), nextReminder: getUpcomingReminder() });
-  if (answer.dialEmergency) {
-    pendingAssistantAction = null;
-    showAssistantResponse(answer);
-    setVoiceMenuStatus(answer.text, false);
-    openEmergencyDialer();
-    return;
-  }
   pendingAssistantAction = answer.requiresCallConfirmation ? 'ubs-call' : null;
   speakAssistantResponse(answer, { listenAfter: answer.requiresCallConfirmation });
 }

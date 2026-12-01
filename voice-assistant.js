@@ -81,8 +81,11 @@ function response(text, intent, options = {}) {
 export function identifyVoiceCommand(transcript) {
   const command = normalizeText(transcript);
   if (!command) return 'unknown';
-  if (/\b(ligar|ligue|ligacao|telefonar|chamar|chame|chamada)\b/.test(command) && /\b(bombeiro|bombeiros)\b/.test(command)) return 'emergency-call';
-  if (/\b(cancelar|cancela|nao|nao quero)\b/.test(command)) return 'cancel-call';
+  if (/\b(cancelar|cancela|desistir)\b/.test(command) || /\bnao\s+(?:(?:quero|pode|precisa|deve)\s+)?(?:ligar|ligue|telefonar|chamar|chame|acionar|acione|discar|disque)\b/.test(command)) return 'cancel-call';
+  const callRequested = /\b(ligar|ligue|ligacao|telefonar|chamar|chame|chamada|acionar|acione|discar|disque)\b/.test(command);
+  if (callRequested && (/\b(samu|192)\b/.test(command) || /\bcento e noventa e dois\b/.test(command))) return 'samu-call';
+  if ((callRequested && (/\b(bombeiro|bombeiros|emergencia|socorro|193)\b/.test(command) || /\bcento e noventa e tres\b/.test(command))) || /^(emergencia|socorro|preciso de socorro)$/.test(command)) return 'emergency-call';
+  if (/\bnao\b/.test(command)) return 'cancel-call';
   if (/\b(ligar|ligue|ligacao|telefonar|chamar|chame|chamada)\b/.test(command) && /\b(ubs|posto|unidade|saude)\b/.test(command)) return 'ubs-call';
   if (/\b(confirmar|confirma|sim|pode ligar)\b/.test(command)) return 'confirm-call';
   if (/\b(ligar|ligue|ligacao|telefonar|chamar|chame|chamada)\b/.test(command)) return 'family-call';
@@ -123,7 +126,10 @@ export function createVoiceResponse(state, intent, { now = new Date(), nextRemin
   const future = futureAppointments(state, now);
 
   if (intent === 'emergency-call') {
-    return response('Abrindo o discador para o Corpo de Bombeiros, 193.', intent, { dialEmergency: true });
+    return response('Abrindo o discador para o Corpo de Bombeiros, 193.', intent, { dialEmergency: true, emergencyNumber: '193' });
+  }
+  if (intent === 'samu-call') {
+    return response('Abrindo o discador para o SAMU, 192.', intent, { dialEmergency: true, emergencyNumber: '192' });
   }
 
   if (intent === 'medications') {

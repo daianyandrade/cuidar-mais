@@ -1,13 +1,13 @@
-const CACHE_NAME = 'cuidar-plus-v54';
+const CACHE_NAME = 'cuidar-plus-v55';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/styles.css',
   '/styles.css?v=54',
   '/app.js',
-  '/app.js?v=54',
+  '/app.js?v=55',
   '/voice-assistant.js',
-  '/voice-assistant.js?v=53',
+  '/voice-assistant.js?v=55',
   '/demo-state.js',
   '/demo-state.js?v=51',
   '/manifest.webmanifest',

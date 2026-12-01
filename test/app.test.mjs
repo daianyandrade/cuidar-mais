@@ -160,6 +160,55 @@ test('o pedido de ligação pergunta os contatos e abre o discador para a pessoa
   assert.equal(context.pendingAssistantAction, null);
 });
 
+test('comandos de emergência escolhem o serviço e respeitam negativas', () => {
+  for (const phrase of ['Ligar para emergência', 'ligue para os Bombeiros', 'ligar para o 193', 'ligar para cento e noventa e três', 'preciso de socorro', 'não sei o que fazer, ligue para emergência']) {
+    assert.equal(identifyVoiceCommand(phrase), 'emergency-call', phrase);
+  }
+  for (const phrase of ['ligar para o SAMU', 'discar 192', 'ligar para cento e noventa e dois']) {
+    assert.equal(identifyVoiceCommand(phrase), 'samu-call', phrase);
+  }
+  for (const phrase of ['não ligue para os bombeiros', 'não ligar para emergência', 'não ligue para o SAMU', 'não quero ligar para emergência']) {
+    assert.equal(identifyVoiceCommand(phrase), 'cancel-call', phrase);
+  }
+  assert.equal(createVoiceResponse({}, 'emergency-call').emergencyNumber, '193');
+  assert.equal(createVoiceResponse({}, 'samu-call').emergencyNumber, '192');
+});
+
+test('emergência por voz tem prioridade mesmo aguardando familiar ou UBS', () => {
+  const source = script.slice(script.indexOf('function handleAssistantTranscript('), script.indexOf('async function requestMicrophoneAccess('));
+  for (const pending of [null, 'family-call', 'ubs-call']) {
+    for (const [phrase, number] of [['ligar para emergência', '193'], ['ligar para o SAMU', '192']]) {
+      const dialed = [];
+      const link = { hidden: true };
+      const context = {
+        state: { familyContacts: [{ name: 'Ana', phone: '1234' }] }, pendingAssistantAction: pending,
+        identifyVoiceCommand, createVoiceResponse, normalizeText, familyCallQuestion, findSpokenFamilyContacts,
+        voiceAssistantCallLink: link, showAssistantResponse() {}, setVoiceMenuStatus() {},
+        openEmergencyDialer: (value) => dialed.push(value), speakAssistantResponse() {}
+      };
+      const handle = runInNewContext(`${source}; handleAssistantTranscript`, context);
+      handle(phrase, { confirmationOnly: true });
+      assert.deepEqual(dialed, [number]);
+      assert.equal(link.href, `tel:${number}`);
+      assert.equal(link.hidden, false);
+      assert.equal(context.pendingAssistantAction, null);
+    }
+  }
+});
+
+test('negativa ao escolher um familiar cancela a ligação', () => {
+  const source = script.slice(script.indexOf('function handleAssistantTranscript('), script.indexOf('async function requestMicrophoneAccess('));
+  const messages = [];
+  const context = { state: { familyContacts: [{ name: 'Ana', phone: '1234' }] }, pendingAssistantAction: 'family-call',
+    identifyVoiceCommand, normalizeText, familyCallQuestion, findSpokenFamilyContacts,
+    speakAssistantResponse: (answer) => messages.push(answer.text), window: { location: { href: '' } } };
+  const handle = runInNewContext(`${source}; handleAssistantTranscript`, context);
+  handle('não ligue para Ana', { confirmationOnly: true });
+  assert.equal(context.window.location.href, '');
+  assert.equal(context.pendingAssistantAction, null);
+  assert.match(messages[0], /cancelada/);
+});
+
 test('a escolha por voz não liga para nome ambíguo ou contato sem telefone', () => {
   const source = script.slice(script.indexOf('function handleAssistantTranscript('), script.indexOf('async function requestMicrophoneAccess('));
   const spoken = [];
@@ -237,7 +286,7 @@ test('os controles de ouvir e a resposta visível usam o mesmo assistente de voz
   assert.match(script, /startAssistantVoiceRecognition/);
   assert.match(script, /new SpeechSynthesisUtterance\(chunks\[chunkIndex\+\+\]\)/);
   assert.match(script, /requiresCallConfirmation/);
-  assert.match(script, /dialEmergency/);
+  assert.match(script, /openEmergencyDialer/);
   assert.match(script, /window\.location\.href = href/);
 });
 
@@ -582,7 +631,7 @@ test('a família oferece ligação real para emergência sem simulação', () =>
   assert.match(html, /Ligar para os Bombeiros/);
   assert.match(html, /capacidade deste dispositivo realizar chamadas/);
   assert.match(script, /return 'emergency-dial'/);
-  assert.match(script, /window\.location\.href = 'tel:193'/);
+  assert.match(script, /'tel:192' : 'tel:193'/);
   assert.match(script, /Ligar para os Bombeiros/);
   assert.doesNotMatch(html, /Simular ligação para os Bombeiros/);
 });
