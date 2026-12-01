@@ -1302,7 +1302,7 @@ function confirmReminderUnderstanding() {
     render();
   }
   recordCallEvent('reminder-understood');
-  speakCallText('Tudo bem. Até logo!', () => closeCallSimulation('call-ended', { alreadyRecorded: true }));
+  speakCallText('Tudo bem. Agradecemos pela confirmação. Cuide-se e até logo!', () => closeCallSimulation('call-ended', { alreadyRecorded: true }));
 }
 
 function handleVoiceResponse(transcript) {

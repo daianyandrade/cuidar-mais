@@ -714,7 +714,7 @@ test('a simulação faz uma pergunta curta e encerra após confirmação por voz
   assert.match(script, /MAX_QUESTION_REPETITIONS = 1/);
   assert.match(script, /Você entendeu o lembrete\?/);
   assert.match(script, /isReminderUnderstood\(transcript\)/);
-  assert.match(script, /Tudo bem\. Até logo!/);
+  assert.match(script, /Tudo bem\. Agradecemos pela confirmação\. Cuide-se e até logo!/);
   assert.match(script, /Ouvindo…/);
   assert.match(script, /not-allowed/);
   assert.match(script, /data-call-appointment/);
