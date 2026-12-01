@@ -16,6 +16,8 @@ Abra `http://localhost:4173` no navegador. Para usar outra porta, defina a vari�
 
 `localhost` funciona apenas no mesmo aparelho em que o servidor foi iniciado. Com o computador e o celular conectados à mesma rede Wi-Fi, inicie o projeto com `npm.cmd run serve` e abra no celular o endereço **Cuidar+ disponível na rede Wi-Fi** mostrado no terminal, por exemplo `http://192.168.0.10:4173`.
 
+Esse endereço HTTP permite visualizar a interface, mas o navegador do celular não considera o IP da rede um contexto seguro para pedir acesso ao microfone. Para usar o assistente por voz no celular, abra uma versão do aplicativo publicada em HTTPS e toque em **Falar com o Cuidar+** para solicitar a permissão. Se ela já tiver sido bloqueada, libere o microfone nas configurações do site no navegador.
+
 Se o endereço não abrir, permita o Node.js na rede privada quando o Windows solicitar a permissão de firewall. Para acesso fora da sua rede Wi-Fi, publique o projeto em uma hospedagem com HTTPS.
 
 ## Instalar como aplicativo

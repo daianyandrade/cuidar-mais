@@ -1,12 +1,18 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const root = resolve('.');
 const port = Number(process.env.PORT || 4173);
-const host = process.env.HOST || '0.0.0.0';
+const host = process.env.HOST || '127.0.0.1';
+const publicFiles = new Set([
+  'index.html', 'styles.css', 'app.js', 'voice-assistant.js', 'demo-state.js',
+  'sw.js', 'manifest.webmanifest', 'icons/capsule-realistic.png',
+  'icons/icon-512.png', 'icons/icon-192.png', 'icons/dona-maria-avatar-v1.png',
+  'icons/cuidar-plus.svg'
+]);
 const mimeTypes = {
   '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -20,9 +26,9 @@ createServer(async (request, response) => {
     await handler(request, response);
     return;
   }
-  const relativePath = requestPath === '/' ? 'index.html' : decodeURIComponent(requestPath).replace(/^[/\\]+/, '');
-  const filePath = normalize(join(root, relativePath));
-  if (!filePath.startsWith(root) || !existsSync(filePath) || !statSync(filePath).isFile()) {
+  const relativePath = requestPath === '/' ? 'index.html' : requestPath.slice(1);
+  const filePath = join(root, relativePath);
+  if (!publicFiles.has(relativePath) || !existsSync(filePath) || !statSync(filePath).isFile()) {
     response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     response.end('Página não encontrada.');
     return;

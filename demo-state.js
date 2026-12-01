@@ -8,6 +8,7 @@ export function createDemoState() {
   return {
     mode: 'demonstration',
     demoProfileVersion: 'tech-show-2026',
+    presentationExamplesVersion: 3,
     medications: [
       {
         id: 'med-losartana-demo', name: 'Losartana', dosage: '50 mg', times: ['08:00', '20:00'],
@@ -18,6 +19,11 @@ export function createDemoState() {
         id: 'med-omeprazol-demo', name: 'Omeprazol', dosage: '20 mg', times: ['07:00'],
         startDate: '', endDate: '', frequency: '1', intervalHours: '24', firstTime: '07:00', firstDoseStatus: 'reported-now',
         notes: 'Dado fictício para a mostra de tecnologia.', active: true
+      },
+      {
+        id: 'med-sinvastatina-apresentacao', name: 'Sinvastatina', dosage: '10 mg', times: ['21:00'],
+        startDate: '', endDate: '', frequency: '1', intervalHours: '24', firstTime: '21:00', firstDoseStatus: 'reported-now',
+        notes: 'Dado fictício para apresentação; não é uma prescrição.', active: true
       }
     ],
     reminder: { medicationId: 'med-losartana-demo', time: '08:00', status: 'pending', confirmedAt: null },
@@ -25,27 +31,89 @@ export function createDemoState() {
     history: [],
     appointments: [
       {
-        id: 'appointment-cardiology-demo', type: 'Consulta', title: 'Cardiologia',
-        date: '2026-11-25', time: '14:00', location: 'Unidade de saúde demonstrativa',
-        notes: 'Dado fictício para a mostra de tecnologia.', reminder: true, status: 'scheduled'
+        id: 'appointment-cardiology-apresentacao', type: 'Consulta', title: 'Cardiologia',
+        date: '2026-12-03', time: '14:00', location: 'UBS Jardim Esperança',
+        notes: 'Exemplo fictício. Não é um agendamento real.', reminder: true, status: 'scheduled'
       },
       {
-        id: 'appointment-blood-demo', type: 'Exame', title: 'Exame de sangue',
-        date: '2026-11-28', time: '07:00', location: 'Laboratório demonstrativo',
-        notes: 'Dado fictício para a mostra de tecnologia.', reminder: true, status: 'scheduled'
+        id: 'appointment-blood-apresentacao', type: 'Exame', title: 'Exame de sangue',
+        date: '2026-12-05', time: '07:00', location: 'UBS Vila das Flores',
+        notes: 'Exemplo fictício. Não é um agendamento real.', reminder: true, status: 'scheduled'
+      },
+      {
+        id: 'appointment-geriatric-apresentacao', type: 'Consulta', title: 'Geriatria',
+        date: '2026-12-08', time: '09:00', location: 'UBS Nova Vida',
+        notes: 'Exemplo fictício. Não é um agendamento real.', reminder: true, status: 'scheduled'
+      },
+      {
+        id: 'appointment-urine-apresentacao', type: 'Exame', title: 'Exame de urina',
+        date: '2026-12-10', time: '08:00', location: 'UBS Jardim Esperança',
+        notes: 'Exemplo fictício. Não é um agendamento real.', reminder: true, status: 'scheduled'
+      },
+      {
+        id: 'appointment-clinic-apresentacao', type: 'Consulta', title: 'Clínica geral',
+        date: '2026-12-12', time: '10:30', location: 'UBS Vila das Flores',
+        notes: 'Exemplo fictício. Não é um agendamento real.', reminder: true, status: 'scheduled'
       }
     ],
     familyContacts: [
       { id: 'family-ana-demo', name: 'Ana', relationship: 'Filha', phone: '', authorized: true }
     ],
+    callRecipient: null,
     ubs: {
-      name: 'UBS de Demonstração Cuidar+',
-      neighborhood: 'Bairro Demonstrativo',
-      address: 'Endereço fictício — apenas para apresentação',
-      phone: ''
+      name: 'USF Parque Cuiabá',
+      neighborhood: 'Parque Cuiabá',
+      address: 'Rua D 04, quadra 14, s/n, Cuiabá - MT',
+      phone: '(65) 3318-6256'
     },
     callHistory: [],
     doseHistory: []
+  };
+}
+
+export function updateCallRecipient(state, values) {
+  const name = String(values.name ?? '').trim();
+  const phone = String(values.phone ?? '').trim();
+  const digits = phone.replace(/\D/g, '');
+  if (!name || name.length > 70) throw new Error('Informe o nome de quem receberá a ligação.');
+  if (!/^\+?[\d\s()-]+$/.test(phone) || digits.length < 10 || digits.length > 15) {
+    throw new Error('Informe um telefone válido com DDD.');
+  }
+  return { ...state, callRecipient: { name, phone } };
+}
+
+export function addPresentationExamples(savedState) {
+  if (savedState.presentationExamplesVersion === 3) return savedState;
+  const examples = createDemoState();
+  const updateExampleAppointments = (appointments) => {
+    const exampleById = new Map(examples.appointments.map((item) => [item.id, item]));
+    return appointments.map((item) => {
+      const example = exampleById.get(item.id);
+      if (!example) return item;
+      const changes = {};
+      if (savedState.presentationExamplesVersion === 1) changes.date = example.date;
+      if (['Local demonstrativo', 'Laboratório demonstrativo'].includes(item.location)) changes.location = example.location;
+      return { ...item, ...changes };
+    });
+  };
+  const appendMissing = (existing, additions) => {
+    const ids = new Set(existing.map((item) => item.id));
+    return [...existing, ...additions.filter((item) => !ids.has(item.id))];
+  };
+  if (savedState.presentationExamplesVersion === 1 || savedState.presentationExamplesVersion === 2) {
+    return {
+      ...savedState,
+      appointments: updateExampleAppointments(savedState.appointments ?? []),
+      presentationExamplesVersion: 3
+    };
+  }
+  const useExampleUbs = !savedState.ubs?.name || savedState.ubs.name === 'UBS de Demonstração Cuidar+';
+  return {
+    ...savedState,
+    medications: appendMissing(savedState.medications ?? [], examples.medications),
+    appointments: updateExampleAppointments(appendMissing(savedState.appointments ?? [], examples.appointments)),
+    ubs: useExampleUbs ? examples.ubs : savedState.ubs,
+    presentationExamplesVersion: 3
   };
 }
 
@@ -146,7 +214,7 @@ export function addMedication(state, values, id = `med-${Date.now()}`) {
 
   const nextState = clone(state);
   nextState.medications.unshift({
-    id, name, dosage, times, startDate, endDate, notes: String(values.notes ?? '').trim(), active: true,
+    id, name, dosage, times, startDate, endDate, notes: String(values.notes ?? '').trim(), photo: String(values.photo ?? ''), active: true,
     frequency: String(values.frequency ?? ''), intervalHours: String(values.intervalHours ?? ''), firstTime: String(values.firstTime ?? ''),
     firstDoseStatus: awaitingFirstDose ? 'not-taken' : 'reported-now'
   });
@@ -156,10 +224,16 @@ export function addMedication(state, values, id = `med-${Date.now()}`) {
 export function updateMedication(state, medicationId, values) {
   const previous = getMedication(state, medicationId);
   if (!previous) throw new Error('Medicamento demonstrativo não encontrado.');
-  const updated = addMedication({ ...state, medications: state.medications.filter((medication) => medication.id !== medicationId) }, values, medicationId);
+  const updated = addMedication({ ...state, medications: state.medications.filter((medication) => medication.id !== medicationId) }, { ...values, photo: values.photo ?? previous.photo ?? '' }, medicationId);
   const nextState = clone(updated);
   const medication = getMedication(nextState, medicationId);
   medication.active = previous.active;
+  if (values.preserveSchedule === true) {
+    for (const field of ['times', 'frequency', 'intervalHours', 'firstTime', 'firstDoseStatus']) {
+      if (Object.hasOwn(previous, field)) medication[field] = clone(previous[field]);
+      else delete medication[field];
+    }
+  }
   return nextState;
 }
 

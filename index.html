@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#003a6a" />
+    <meta name="theme-color" content="#087b41" />
     <meta name="description" content="Cuidar+: organização de lembretes e informações de saúde para pessoas idosas." />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="icons/cuidar-plus.svg" type="image/svg+xml" />
@@ -13,7 +13,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Cuidar+ | Início</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=54" />
   </head>
   <body>
     <a class="skip-link" href="#conteudo">Pular para o conteúdo principal</a>
@@ -50,6 +50,8 @@
         <div class="voice-assistant-actions">
           <button id="voice-assistant-repeat" class="secondary-action" type="button">Ouvir resposta</button>
           <button id="voice-assistant-retry" class="primary-action" type="button">Falar novamente</button>
+          <button id="voice-assistant-close" class="secondary-action" type="button">Fechar mensagem</button>
+          <a id="voice-assistant-call-link" class="primary-action assistant-call-link" href="tel:" hidden>Abrir discador</a>
           <button id="voice-assistant-confirm-call" class="primary-action" type="button" hidden>Confirmar ligação</button>
           <button id="voice-assistant-cancel-call" class="secondary-action" type="button" hidden>Cancelar</button>
         </div>
@@ -66,15 +68,16 @@
         </div>
         <button id="home-voice-menu" class="home-voice-action" type="button" aria-label="Falar com o Cuidar+ por voz">
           <span class="home-voice-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 14a3.5 3.5 0 0 0 3.5-3.5v-5a3.5 3.5 0 0 0-7 0v5A3.5 3.5 0 0 0 12 14Zm6-3.5a1 1 0 1 0-2 0 4 4 0 0 1-8 0 1 1 0 1 0-2 0 6 6 0 0 0 5 5.91V20H8a1 1 0 1 0 0 2h8a1 1 0 0 0 0-2h-3v-3.59A6 6 0 0 0 18 10.5Z" fill="currentColor"/></svg></span>
-          <span><strong><span>Falar com</span><span>o Cuidar+</span></strong><small>Comando de voz</small></span>
+          <span><strong><span>Falar com </span><span>o Cuidar+</span></strong><small>Pronto para ouvir</small></span>
         </button>
       </section>
 
       <section id="conteudo" class="content" tabindex="-1" aria-label="Opções principais">
         <section id="home-view">
         <p class="home-demo-label">Dados fictícios · Modo demonstração</p>
+        <h2 class="home-section-title">Seu dia de cuidados</h2>
         <section class="home-summary-grid" aria-label="Próximos lembretes">
-        <article class="medicine-card" aria-labelledby="medicine-title">
+        <button class="medicine-card" type="button" data-view="medications">
           <span class="focus-label"><span aria-hidden="true">●</span> Foco principal</span>
           <div class="medicine-icon" aria-hidden="true">
             <img class="medicine-icon-image" src="/icons/capsule-realistic.png" alt="" />
@@ -84,16 +87,17 @@
             <h2 id="medicine-title">Medicamentos</h2>
             <p id="home-reminder-details">Sinvastatina 10 mg às <strong>21:00</strong></p>
           </div>
-          <button class="card-arrow" type="button" data-view="medications" aria-label="Abrir meus medicamentos">›</button>
-        </article>
+          <span class="card-arrow" aria-hidden="true">›</span>
+        </button>
 
         <button class="appointment-summary-card" type="button" data-view="consultations" aria-label="Abrir consultas e exames">
           <span class="summary-icon" aria-hidden="true"><svg viewBox="0 0 64 64"><rect x="9" y="13" width="46" height="42" rx="6" fill="none" stroke="currentColor" stroke-width="5"/><path d="M9 27h46M21 7v13M43 7v13M20 37h7M37 37h7M20 47h7M37 47h7" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg></span>
-          <span class="appointment-summary-copy"><span class="card-kicker">Próxima consulta</span><strong id="home-appointment-title">Consulta com geriatra</strong><span id="home-appointment-details">24 NOV · 09:00</span></span>
+          <span class="appointment-summary-copy"><span class="card-kicker">Próximo compromisso</span><strong id="home-appointment-title">Consulta com geriatra</strong><span id="home-appointment-details">24 NOV · 09:00</span><span id="home-appointment-status" class="summary-appointment-status"></span></span>
           <span class="summary-arrow" aria-hidden="true">›</span>
         </button>
         </section>
 
+        <h2 class="home-section-title shortcuts-title">Como podemos ajudar?</h2>
         <div class="shortcut-grid">
           <button class="shortcut-card green" type="button" data-view="medications">
             <span class="shortcut-icon" aria-hidden="true"><svg viewBox="0 0 64 64" class="shortcut-svg"><g transform="rotate(-45 32 32)"><rect x="11" y="22" width="42" height="20" rx="10" fill="none" stroke="currentColor" stroke-width="5"/><path d="M32 22v20" stroke="currentColor" stroke-width="5"/></g></svg></span>
@@ -115,6 +119,14 @@
             <span><strong>Encontrar<br />medicamentos</strong><small>Postos, farmácias e rede pública</small></span>
             <span class="shortcut-arrow" aria-hidden="true">›</span>
           </button>
+          <button class="shortcut-card teal" type="button" data-open-history>
+            <span class="shortcut-icon" aria-hidden="true"><svg viewBox="0 0 64 64" class="shortcut-svg"><path d="M32 54C23 47 9 38 9 25a12 12 0 0 1 23-5 12 12 0 0 1 23 5c0 13-14 22-23 29Z" fill="none" stroke="currentColor" stroke-width="4"/><path d="M15 34h10l4-9 6 17 4-8h10" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span><strong>Meu histórico de saúde</strong><small>Histórico de lembretes</small></span><span class="shortcut-arrow" aria-hidden="true">›</span>
+          </button>
+          <button class="shortcut-card red" type="button" data-open-emergency>
+            <span class="shortcut-icon" aria-hidden="true"><svg viewBox="0 0 24 24" class="shortcut-svg"><path d="M6.7 3.5 9.5 3l1.7 4.4-2 1.7a15.4 15.4 0 0 0 5.6 5.6l1.7-2 4.4 1.7-.5 2.8a2 2 0 0 1-2 1.7C10.7 18.9 5.1 13.3 5.1 6a2 2 0 0 1 1.6-2.5Z" fill="currentColor"/></svg></span>
+            <span><strong>Ajuda e emergência</strong><small>Contatos importantes</small></span><span class="shortcut-arrow" aria-hidden="true">›</span>
+          </button>
         </div>
 
         <button class="home-voice-action" type="button" hidden aria-hidden="true">
@@ -126,7 +138,7 @@
 
         <section id="medications-view" class="app-view" aria-labelledby="medications-view-title" hidden>
           <div class="view-heading">
-            <button class="back-button" type="button" data-view="home">‹ Voltar</button>
+            <button class="back-button" type="button" data-view="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 3l9 8v10h-6v-6H9v6H3Z" fill="currentColor"/></svg>Voltar ao início</button>
             <p class="eyebrow">Modo demonstração · dados fictícios</p>
             <h2 id="medications-view-title">Meus medicamentos</h2>
             <p>Confira os lembretes cadastrados. A confirmação registra somente o recebimento do aviso.</p>
@@ -161,6 +173,13 @@
               <label>Dosagem conforme a receita
                 <input name="dosage" type="text" autocomplete="off" required maxlength="60" placeholder="Ex.: 50 mg" />
               </label>
+              <div class="medication-photo-field">
+                <label for="medication-photo">Foto do medicamento (opcional)</label>
+                <p class="form-intro">Escolha uma foto da embalagem ou do medicamento.</p>
+                <img id="medication-photo-preview" class="medication-photo-preview" alt="Prévia da foto do medicamento" hidden />
+                <input id="medication-photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp" />
+                <button id="remove-medication-photo" class="secondary-action" type="button" hidden>Remover foto</button>
+              </div>
               <fieldset class="schedule-programming">
                 <legend>Programar horários</legend>
                 <p class="form-intro">O Cuidar+ apenas organiza os horários informados conforme a receita. Confira antes de salvar.</p>
@@ -217,7 +236,7 @@
             </form>
           </details>
 
-          <section class="medication-section" aria-labelledby="history-title">
+          <section id="medication-history-section" class="medication-section" aria-labelledby="history-title">
             <h3 id="history-title">Histórico de lembretes</h3>
             <div id="reminder-history" class="history-list" aria-live="polite"></div>
           </section>
@@ -234,7 +253,7 @@
 
         <section id="finder-view" class="app-view" aria-labelledby="finder-view-title" hidden>
           <div class="view-heading">
-            <button class="back-button" type="button" data-view="medications">‹ Voltar</button>
+            <button class="back-button" type="button" data-view="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 3l9 8v10h-6v-6H9v6H3Z" fill="currentColor"/></svg>Voltar ao início</button>
             <p class="eyebrow">Cuiabá · rede pública</p>
             <h2 id="finder-view-title">Encontrar medicamentos</h2>
             <p>Localize unidades públicas e confirme o estoque no portal oficial.</p>
@@ -273,7 +292,7 @@
 
         <section id="consultations-view" class="app-view" aria-labelledby="consultations-view-title" hidden>
           <div class="view-heading">
-            <button class="back-button" type="button" data-view="home">‹ Voltar</button>
+            <button class="back-button" type="button" data-view="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 3l9 8v10h-6v-6H9v6H3Z" fill="currentColor"/></svg>Voltar ao início</button>
             <p class="eyebrow">Modo demonstração · dados fictícios</p>
             <h2 id="consultations-view-title">Consultas e Exames</h2>
             <p>Cuide da sua saúde com mais facilidade.</p>
@@ -334,7 +353,7 @@
 
         <section id="family-view" class="app-view" aria-labelledby="family-view-title" hidden>
           <div class="view-heading">
-            <button class="back-button" type="button" data-view="home">‹ Voltar</button>
+            <button class="back-button" type="button" data-view="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 3l9 8v10h-6v-6H9v6H3Z" fill="currentColor"/></svg>Voltar ao início</button>
             <p class="eyebrow">Modo demonstração · dados fictícios</p>
             <h2 id="family-view-title">Minha Família</h2>
             <p>Acompanhamento e apoio ao idoso, mediante autorização.</p>
@@ -342,10 +361,26 @@
 
           <article class="family-profile-card">
             <span class="family-avatar" aria-hidden="true">M</span>
-            <div><strong>Dona Maria</strong><p>Perfil demonstrativo da pessoa idosa vinculada.</p></div>
-            <span class="authorized-chip">Vínculo autorizado<br />· demonstração</span>
+            <div><strong>Dona Maria</strong><p>Pessoa idosa vinculada.</p></div>
+            <span class="authorized-chip">Vínculo autorizado</span>
           </article>
           <button class="listen-section-button" type="button" data-assistant-read="family">🔊 Ouvir meus contatos</button>
+
+          <section class="family-section call-settings" aria-labelledby="call-settings-title">
+            <h3 id="call-settings-title">Lembrete por ligação</h3>
+            <p>Cadastre quem deve receber os lembretes por telefone. Pode ser um celular de botão, sem internet.</p>
+            <p id="call-recipient-summary" class="call-recipient-summary" aria-live="polite">Nenhum contato cadastrado.</p>
+            <p class="call-settings-status">Ligações automáticas indisponíveis.</p>
+            <details class="medicine-form-panel">
+              <summary>Cadastrar ou alterar contato</summary>
+              <form id="call-recipient-form" novalidate>
+                <label>Nome de quem receberá a ligação<input name="name" type="text" autocomplete="name" required maxlength="70" placeholder="Ex.: Dona Maria" /></label>
+                <label>Telefone com DDD<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="30" placeholder="Ex.: (65) 99999-9999" /></label>
+                <p id="call-recipient-message" class="form-message" role="alert" hidden></p>
+                <button class="primary-action full-width" type="submit">Salvar contato</button>
+              </form>
+            </details>
+          </section>
 
           <section class="family-section" aria-labelledby="my-ubs-title">
             <h3 id="my-ubs-title">Minha UBS</h3>
@@ -391,7 +426,7 @@
             </details>
           </section>
 
-          <section class="family-section emergency-section" aria-labelledby="emergency-title">
+          <section id="emergency-section" class="family-section emergency-section" aria-labelledby="emergency-title">
             <h3 id="emergency-title">Emergência</h3>
             <article class="emergency-card">
               <span class="emergency-icon" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M13 49h38l-5-25H18l-5 25Zm9-25v-7h20v7M9 56h46" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 39h20M32 29v20" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg></span>
@@ -424,15 +459,21 @@
           <p class="demo-note">Protótipo acadêmico com dados de demonstração. O Cuidar+ organiza lembretes e não substitui orientação profissional ou atendimento de emergência.</p>
           <p class="demo-note">Esta área não substitui serviços de emergência e não compartilha dados reais.</p>
         </section>
+        <section id="profile-view" class="app-view" aria-labelledby="profile-view-title" hidden>
+          <div class="view-heading"><button class="back-button" type="button" data-view="home">‹ Voltar ao início</button><p class="eyebrow">Modo demonstração</p><h2 id="profile-view-title">Perfil</h2><p>Suas informações e opções de acessibilidade.</p></div>
+          <article class="family-profile-card"><div class="profile-avatar" aria-hidden="true"><img src="/icons/dona-maria-avatar-v1.png" alt="" /></div><div><strong>Dona Maria</strong><p>Perfil de demonstração</p></div></article>
+          <p class="form-intro">Use o botão A+ no cabeçalho para aumentar o tamanho do texto.</p>
+          <button class="secondary-action full-width" type="button" data-view="family">Ver família e minha UBS</button>
+        </section>
       </section>
 
       <nav class="bottom-nav" aria-label="Navegação principal">
-        <button class="active" type="button" data-view="home" aria-current="page"><span aria-hidden="true"><svg viewBox="0 0 64 64" class="nav-svg"><path d="M8 30 32 10l24 20v24H38V39H26v15H8Z" fill="currentColor"/></svg></span>Início</button>
-        <button type="button" data-view="medications"><span aria-hidden="true"><svg viewBox="0 0 64 64" class="nav-svg"><g transform="rotate(-45 32 32)"><rect x="11" y="22" width="42" height="20" rx="10" fill="none" stroke="currentColor" stroke-width="5"/><path d="M32 22v20" stroke="currentColor" stroke-width="5"/></g></svg></span>Medicamentos</button>
-        <button type="button" data-view="consultations"><span aria-hidden="true"><svg viewBox="0 0 64 64" class="nav-svg"><rect x="9" y="13" width="46" height="42" rx="6" fill="none" stroke="currentColor" stroke-width="5"/><path d="M9 27h46M21 7v13M43 7v13" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg></span>Consultas</button>
-        <button type="button" data-view="family"><span aria-hidden="true"><svg viewBox="0 0 64 64" class="nav-svg"><circle cx="32" cy="20" r="9" fill="none" stroke="currentColor" stroke-width="5"/><path d="M14 57v-7c0-10 8-17 18-17s18 7 18 17v7" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg></span>Família</button>
-        <button type="button" data-view="finder"><span aria-hidden="true"><svg viewBox="0 0 64 64" class="nav-svg"><circle cx="28" cy="28" r="16" fill="none" stroke="currentColor" stroke-width="5"/><path d="m40 40 14 14" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg></span>Encontrar</button>
+        <button type="button" data-view="home" data-nav="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 3l9 8v10h-6v-6H9v6H3Z" fill="currentColor"/></svg>Início</button>
+        <button type="button" data-view="consultations" data-nav="consultations"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2v3M18 2v3M3 9h18M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2 9h3m4 0h3M7 17h3m4 0h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Agenda</button>
+        <button type="button" data-view="family" data-nav="family"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3" fill="currentColor"/><circle cx="5" cy="9" r="2" fill="currentColor"/><circle cx="19" cy="9" r="2" fill="currentColor"/><path d="M6 21v-2a6 6 0 0 1 12 0v2M1 20v-2a4 4 0 0 1 4-4m18 6v-2a4 4 0 0 0-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Família</button>
+        <button type="button" data-view="profile" data-nav="profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="4" fill="currentColor"/><path d="M4 21a8 8 0 0 1 16 0Z" fill="currentColor"/></svg>Perfil</button>
       </nav>
+
     </main>
 
     <div class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
@@ -446,11 +487,12 @@
         <p id="call-listening-status" class="call-listening-status" role="status" aria-live="polite" hidden></p>
         <div id="call-actions" class="call-actions">
           <button id="answer-simulated-call" class="primary-action" type="button">Atender</button>
+          <button id="confirm-simulated-call" class="primary-action" type="button" hidden>Sim, entendi</button>
           <button id="end-simulated-call" class="end-call-button" type="button">Encerrar</button>
         </div>
       </div>
     </section>
     <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-    <script type="module" src="app.js"></script>
+    <script type="module" src="app.js?v=54"></script>
   </body>
 </html>

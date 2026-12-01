@@ -1,5 +1,5 @@
-import { DEMO_STORAGE_KEY, acknowledgeReminderUnderstanding, addAppointment, addFamilyContact, addMedication, addSimulationCallEvent, addSimulationCallRecord, calculateSchedule, createDemoState, getMedication, getNextScheduledReminder, getReminderCount, updateMedication, updateReferenceUbs } from './demo-state.js';
-import { createMenuReading, createVoiceResponse, identifyVoiceCommand } from './voice-assistant.js';
+import { DEMO_STORAGE_KEY, acknowledgeReminderUnderstanding, addAppointment, addFamilyContact, addMedication, addPresentationExamples, addSimulationCallEvent, addSimulationCallRecord, calculateSchedule, createDemoState, getMedication, getNextScheduledReminder, getReminderCount, updateCallRecipient, updateMedication, updateReferenceUbs } from './demo-state.js?v=51';
+import { createMenuReading, createVoiceResponse, familyCallQuestion, findSpokenFamilyContacts, identifyVoiceCommand, isReminderUnderstood, normalizeText } from './voice-assistant.js?v=53';
 
 const fontToggle = document.querySelector('[data-font-toggle]');
 const toast = document.querySelector('.toast');
@@ -30,12 +30,16 @@ const appointmentForm = document.querySelector('#appointment-form');
 const appointmentFormMessage = document.querySelector('#appointment-form-message');
 const familyContactForm = document.querySelector('#family-contact-form');
 const familyContactMessage = document.querySelector('#family-contact-message');
+const callRecipientForm = document.querySelector('#call-recipient-form');
+const callRecipientMessage = document.querySelector('#call-recipient-message');
 const ubsForm = document.querySelector('#ubs-form');
 const ubsFormMessage = document.querySelector('#ubs-form-message');
 const voiceAssistantResponse = document.querySelector('#voice-assistant-response');
 const voiceAssistantMessage = document.querySelector('#voice-assistant-message');
 const voiceAssistantRepeatButton = document.querySelector('#voice-assistant-repeat');
 const voiceAssistantRetryButton = document.querySelector('#voice-assistant-retry');
+const voiceAssistantCloseButton = document.querySelector('#voice-assistant-close');
+const voiceAssistantCallLink = document.querySelector('#voice-assistant-call-link');
 const voiceAssistantConfirmCallButton = document.querySelector('#voice-assistant-confirm-call');
 const voiceAssistantCancelCallButton = document.querySelector('#voice-assistant-cancel-call');
 const callSimulation = document.querySelector('#call-simulation');
@@ -43,6 +47,7 @@ const callSimulationMessage = document.querySelector('#call-simulation-message')
 const callSimulationRecipient = document.querySelector('#call-simulation-recipient');
 const callListeningStatus = document.querySelector('#call-listening-status');
 const answerSimulatedCallButton = document.querySelector('#answer-simulated-call');
+const confirmSimulatedCallButton = document.querySelector('#confirm-simulated-call');
 const finderSearchButton = document.querySelector('#finder-search');
 const finderStatus = document.querySelector('#finder-status');
 const finderResults = document.querySelector('#finder-results');
@@ -53,16 +58,27 @@ let activeCallReminder = null;
 let voiceRecognition = null;
 let menuVoiceRecognition = null;
 let assistantVoiceRecognition = null;
+let assistantPermissionPending = false;
+let assistantMicrophoneReady = false;
+let assistantRecognitionCompletionTimer = null;
+let assistantFollowupRetryTimer = null;
+let assistantSpeechSequence = 0;
+let assistantSpeechMonitor = null;
+let assistantReturnFocus = null;
 let assistantRecognitionAttempts = 0;
 let pendingAssistantAction = null;
 let lastAssistantResponse = '';
 let recognitionAttempts = 0;
 let callAnswered = false;
+let callConfirmationDone = false;
+let callSpeechSequence = 0;
+let callRecognitionTimeout = null;
 let toastTimer;
 let deferredInstallPrompt;
 let state = loadState();
 let calculatedTimes = [];
 let editingMedicationId = null;
+let editingScheduleSnapshot = null;
 let finderUnits = [];
 let finderLocation = null;
 let finderMap = null;
@@ -71,9 +87,9 @@ let finderPayload = null;
 const FINDER_RADIUS_KM = 10;
 const MAX_QUESTION_REPETITIONS = 1;
 const demonstrationServices = [
-  { specialty: 'geriatria', type: 'SUS', name: 'Atendimento em geriatria — exemplo', description: 'Exemplo de local que pode oferecer cuidado à pessoa idosa. Confirme a necessidade de encaminhamento e a disponibilidade.' },
-  { specialty: 'exames', type: 'Particular', name: 'Laboratório — exemplo', description: 'Exemplo de local para realização de exames. Confirme preparo, valores e disponibilidade diretamente com a unidade.' },
-  { specialty: 'clinica', type: 'SUS', name: 'Clínica geral — exemplo', description: 'Exemplo de porta de entrada para atendimento. Não representa agendamento ou disponibilidade de consulta.' }
+  { specialty: 'geriatria', type: 'SUS', name: 'Atendimento em geriatria', description: 'Exemplo de local que pode oferecer cuidado à pessoa idosa. Confirme a necessidade de encaminhamento e a disponibilidade.' },
+  { specialty: 'exames', type: 'Particular', name: 'Laboratório', description: 'Exemplo de local para realização de exames. Confirme preparo, valores e disponibilidade diretamente com a unidade.' },
+  { specialty: 'clinica', type: 'SUS', name: 'Clínica geral', description: 'Exemplo de porta de entrada para atendimento. Não representa agendamento ou disponibilidade de consulta.' }
 ];
 
 function isStandalone() {
@@ -89,20 +105,26 @@ function loadState() {
     const savedState = JSON.parse(localStorage.getItem(DEMO_STORAGE_KEY));
     if (savedState?.medications && savedState?.reminder && savedState?.history) {
       const defaults = createDemoState();
-      return {
+      const restored = {
         ...defaults,
         ...savedState,
+        presentationExamplesVersion: savedState.presentationExamplesVersion,
         appointments: Array.isArray(savedState.appointments) ? savedState.appointments : defaults.appointments,
         familyContacts: Array.isArray(savedState.familyContacts) ? savedState.familyContacts : defaults.familyContacts,
         ubs: savedState.ubs && typeof savedState.ubs === 'object' ? savedState.ubs : defaults.ubs,
         callHistory: Array.isArray(savedState.callHistory) ? savedState.callHistory : defaults.callHistory,
         reminderAcknowledgements: Array.isArray(savedState.reminderAcknowledgements) ? savedState.reminderAcknowledgements : defaults.reminderAcknowledgements
       };
+      const prepared = addPresentationExamples(restored);
+      try { localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(prepared)); } catch { /* Os dados continuam disponíveis nesta sessão. */ }
+      return prepared;
     }
   } catch {
     // Um dado local inválido não impede o modo demonstração de abrir.
   }
-  return createDemoState();
+  const defaults = createDemoState();
+  try { localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(defaults)); } catch { /* Os dados continuam disponíveis nesta sessão. */ }
+  return defaults;
 }
 
 function saveState() { localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(state)); }
@@ -123,6 +145,15 @@ function formatDateTime(value) {
 function setVoiceMenuStatus(message = '', hidden = !message) {
   voiceMenuStatus.textContent = message;
   voiceMenuStatus.hidden = hidden;
+  const label = homeVoiceMenuButton.querySelector('small');
+  if (label) {
+    if (/^ouvindo/i.test(message)) label.textContent = 'Ouvindo…';
+    else if (/^aguardando permissão/i.test(message)) label.textContent = 'Aguardando permissão…';
+    else if (/^processando/i.test(message)) label.textContent = 'Processando…';
+    else if (/^respondendo/i.test(message)) label.textContent = 'Respondendo…';
+    else if (/não foi possível|não disponível|não está disponível|não foi autorizado|microfone não|bloqueado|endereço seguro/i.test(message)) label.textContent = 'Toque para tentar novamente';
+    else label.textContent = 'Pronto para ouvir';
+  }
 }
 
 function finishMenuVoiceRecognition() {
@@ -235,6 +266,14 @@ function setAssistantListening(isListening) {
 }
 
 function stopAssistantVoiceRecognition() {
+  window.clearTimeout(assistantRecognitionCompletionTimer);
+  window.clearTimeout(assistantFollowupRetryTimer);
+  assistantRecognitionCompletionTimer = null;
+  assistantFollowupRetryTimer = null;
+  if (assistantPermissionPending) {
+    assistantSpeechSequence++;
+    assistantPermissionPending = false;
+  }
   if (assistantVoiceRecognition) {
     const recognition = assistantVoiceRecognition;
     assistantVoiceRecognition = null;
@@ -247,32 +286,84 @@ function stopAssistantVoiceRecognition() {
 }
 
 function showAssistantResponse(answer) {
+  if (!voiceAssistantResponse.contains(document.activeElement) && document.activeElement instanceof HTMLElement) {
+    assistantReturnFocus = document.activeElement;
+  }
   lastAssistantResponse = answer.text;
   voiceAssistantMessage.textContent = answer.text;
   voiceAssistantResponse.hidden = false;
+  voiceAssistantCallLink.hidden = true;
   voiceAssistantConfirmCallButton.hidden = !answer.requiresCallConfirmation;
   voiceAssistantCancelCallButton.hidden = !answer.requiresCallConfirmation;
 }
 
 function speakAssistantResponse(answer, { listenAfter = false } = {}) {
   showAssistantResponse(answer);
+  setVoiceMenuStatus('Respondendo…', false);
+  const sequence = ++assistantSpeechSequence;
+  window.clearInterval(assistantSpeechMonitor);
+  assistantSpeechMonitor = null;
   if (!('speechSynthesis' in window)) {
     setVoiceMenuStatus('A resposta está na tela. A leitura em voz não está disponível neste navegador.', false);
     return;
   }
   window.speechSynthesis.cancel();
-  const speech = new SpeechSynthesisUtterance(answer.text);
-  speech.lang = 'pt-BR';
-  speech.rate = 0.92;
-  let completed = false;
+  const chunks = [];
+  let chunk = '';
+  for (const word of answer.text.trim().split(/\s+/)) {
+    if (chunk && chunk.length + word.length + 1 > 150) {
+      chunks.push(chunk);
+      chunk = '';
+    }
+    chunk = chunk ? `${chunk} ${word}` : word;
+  }
+  if (chunk) chunks.push(chunk);
+  if (!chunks.length) return;
+  let chunkIndex = 0;
   const finish = () => {
-    if (completed) return;
-    completed = true;
-    if (listenAfter) startAssistantVoiceRecognition({ confirmationOnly: true });
+    if (sequence !== assistantSpeechSequence) return;
+    window.clearInterval(assistantSpeechMonitor);
+    assistantSpeechMonitor = null;
+    if (listenAfter) {
+      startAssistantVoiceRecognition({ confirmationOnly: true });
+    } else if (!answer.requiresCallConfirmation && !pendingAssistantAction) {
+      setVoiceMenuStatus('Pronto para ouvir.', false);
+      const returnFocus = voiceAssistantResponse.contains(document.activeElement);
+      voiceAssistantResponse.hidden = true;
+      if (returnFocus && assistantReturnFocus?.getClientRects().length) assistantReturnFocus.focus();
+    }
   };
-  speech.onend = finish;
-  speech.onerror = finish;
-  window.speechSynthesis.speak(speech);
+  const speakNextChunk = () => {
+    if (sequence !== assistantSpeechSequence) return;
+    if (chunkIndex >= chunks.length) return finish();
+    const speech = new SpeechSynthesisUtterance(chunks[chunkIndex++]);
+    speech.lang = 'pt-BR';
+    speech.rate = 0.92;
+    let chunkFinished = false;
+    const next = () => {
+      if (sequence !== assistantSpeechSequence || chunkFinished) return;
+      chunkFinished = true;
+      window.clearInterval(assistantSpeechMonitor);
+      assistantSpeechMonitor = null;
+      speakNextChunk();
+    };
+    speech.onstart = () => {
+      if (sequence !== assistantSpeechSequence || chunkFinished) return;
+      assistantSpeechMonitor = window.setInterval(() => {
+        if (!window.speechSynthesis.speaking && !window.speechSynthesis.pending) next();
+      }, 1000);
+    };
+    speech.onend = next;
+    speech.onerror = () => {
+      if (sequence !== assistantSpeechSequence || chunkFinished) return;
+      chunkFinished = true;
+      window.clearInterval(assistantSpeechMonitor);
+      assistantSpeechMonitor = null;
+      setVoiceMenuStatus('A leitura em voz não foi concluída. A resposta está na tela.', false);
+    };
+    window.speechSynthesis.speak(speech);
+  };
+  speakNextChunk();
 }
 
 function ubsPhoneHref() {
@@ -290,6 +381,9 @@ function confirmAssistantUbsCall() {
   }
   pendingAssistantAction = null;
   stopAssistantVoiceRecognition();
+  assistantSpeechSequence++;
+  window.clearInterval(assistantSpeechMonitor);
+  assistantSpeechMonitor = null;
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   voiceAssistantConfirmCallButton.hidden = true;
   voiceAssistantCancelCallButton.hidden = true;
@@ -299,6 +393,41 @@ function confirmAssistantUbsCall() {
 
 function handleAssistantTranscript(transcript, { confirmationOnly = false } = {}) {
   const intent = identifyVoiceCommand(transcript);
+  if (pendingAssistantAction === 'family-call') {
+    if (!(state.familyContacts ?? []).some((contact) => String(contact.name || '').trim())) {
+      pendingAssistantAction = null;
+      speakAssistantResponse({ text: familyCallQuestion([]) });
+      return;
+    }
+    if (/^(cancelar|cancela|nao|nao quero|desistir)$/.test(normalizeText(transcript))) {
+      pendingAssistantAction = null;
+      speakAssistantResponse({ text: 'Ligação cancelada.' });
+      return;
+    }
+    const matches = findSpokenFamilyContacts(state.familyContacts ?? [], transcript);
+    if (matches.length !== 1) {
+      const prompt = familyCallQuestion(state.familyContacts ?? []);
+      speakAssistantResponse({ text: `Não consegui identificar um único contato. ${prompt}` }, { listenAfter: true });
+      return;
+    }
+    const contact = matches[0];
+    const phone = String(contact.phone || '').trim();
+    if (!/^\+?[\d\s().-]+$/.test(phone) || !/\d/.test(phone)) {
+      pendingAssistantAction = null;
+      speakAssistantResponse({ text: `${contact.name} não tem telefone cadastrado. Cadastre o telefone na área Família.` });
+      return;
+    }
+    pendingAssistantAction = null;
+    const digits = phone.replace(/[^\d+]/g, '');
+    setVoiceMenuStatus(`Abrindo o discador para ${contact.name}.`, false);
+    showAssistantResponse({ text: `Abrindo o discador para ${contact.name}.` });
+    const href = `tel:${digits}`;
+    voiceAssistantCallLink.href = href;
+    voiceAssistantCallLink.textContent = `Abrir discador para ${contact.name}`;
+    voiceAssistantCallLink.hidden = false;
+    window.location.href = href;
+    return;
+  }
   if (pendingAssistantAction === 'ubs-call') {
     if (intent === 'confirm-call') {
       confirmAssistantUbsCall();
@@ -314,6 +443,13 @@ function handleAssistantTranscript(transcript, { confirmationOnly = false } = {}
     return;
   }
   if (confirmationOnly) return;
+  if (intent === 'family-call' || (intent === 'confirm-call' && /\bligar\b/.test(normalizeText(transcript)))) {
+    const contacts = (state.familyContacts ?? []).filter((contact) => String(contact.name || '').trim());
+    const text = familyCallQuestion(contacts);
+    pendingAssistantAction = contacts.length ? 'family-call' : null;
+    speakAssistantResponse({ text }, { listenAfter: contacts.length > 0 });
+    return;
+  }
   const answer = createVoiceResponse(state, intent, { now: new Date(), nextReminder: getUpcomingReminder() });
   if (answer.dialEmergency) {
     pendingAssistantAction = null;
@@ -326,7 +462,24 @@ function handleAssistantTranscript(transcript, { confirmationOnly = false } = {}
   speakAssistantResponse(answer, { listenAfter: answer.requiresCallConfirmation });
 }
 
-function startAssistantVoiceRecognition({ confirmationOnly = false } = {}) {
+async function requestMicrophoneAccess() {
+  if (!window.isSecureContext) {
+    throw new Error('Para usar o microfone no celular, abra o Cuidar+ em um endereço seguro que comece com https://.');
+  }
+  if (!navigator.mediaDevices?.getUserMedia) return;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (error) {
+    if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
+      throw new Error('O acesso ao microfone foi bloqueado. Permita o microfone nas configurações do navegador e tente novamente.');
+    }
+    throw new Error('Não foi possível acessar o microfone. Confira o dispositivo e tente novamente.');
+  }
+  stream.getTracks().forEach((track) => track.stop());
+}
+
+async function startAssistantVoiceRecognition({ confirmationOnly = false, retryAttempt = 0 } = {}) {
   if (!callSimulation.hidden) {
     setVoiceMenuStatus('Encerre a ligação simulada antes de usar o assistente de voz.', false);
     return;
@@ -338,8 +491,35 @@ function startAssistantVoiceRecognition({ confirmationOnly = false } = {}) {
     setVoiceMenuStatus(answer.text, false);
     return;
   }
+  assistantSpeechSequence++;
+  window.clearInterval(assistantSpeechMonitor);
+  assistantSpeechMonitor = null;
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   stopAssistantVoiceRecognition();
+  const requestSequence = assistantSpeechSequence;
+  if (!confirmationOnly || !assistantMicrophoneReady) {
+    assistantPermissionPending = true;
+    setVoiceMenuStatus('Aguardando permissão para usar o microfone…', false);
+    try {
+      await requestMicrophoneAccess();
+    } catch (error) {
+      if (requestSequence !== assistantSpeechSequence) return;
+      assistantPermissionPending = false;
+      assistantMicrophoneReady = false;
+      const answer = { text: error.message };
+      showAssistantResponse(answer);
+      setVoiceMenuStatus(answer.text, false);
+      return;
+    }
+    if (requestSequence !== assistantSpeechSequence) return;
+    assistantPermissionPending = false;
+    assistantMicrophoneReady = true;
+  }
+  if (requestSequence !== assistantSpeechSequence) return;
+  if (!callSimulation.hidden) {
+    setVoiceMenuStatus('Encerre a ligação simulada antes de usar o assistente de voz.', false);
+    return;
+  }
   const recognition = new Recognition();
   assistantVoiceRecognition = recognition;
   recognition.lang = 'pt-BR';
@@ -347,31 +527,61 @@ function startAssistantVoiceRecognition({ confirmationOnly = false } = {}) {
   recognition.interimResults = false;
   recognition.maxAlternatives = 1;
   let settled = false;
-  setAssistantListening(true);
-  setVoiceMenuStatus(confirmationOnly ? 'Ouvindo a confirmação da ligação…' : 'Ouvindo… pergunte sobre medicamentos, agenda, UBS ou família.', false);
-  recognition.onresult = (event) => {
+  let transcript = '';
+  const retryFollowup = () => {
+    if (pendingAssistantAction !== 'family-call' || !confirmationOnly || retryAttempt >= 2) return false;
+    setVoiceMenuStatus('Não ouvi o nome. Preparando para ouvir novamente…', false);
+    assistantFollowupRetryTimer = window.setTimeout(() => {
+      assistantFollowupRetryTimer = null;
+      if (requestSequence === assistantSpeechSequence && pendingAssistantAction === 'family-call') {
+        startAssistantVoiceRecognition({ confirmationOnly: true, retryAttempt: retryAttempt + 1 });
+      }
+    }, 600);
+    return true;
+  };
+  const finishResult = () => {
+    if (settled || assistantVoiceRecognition !== recognition || !transcript) return;
     settled = true;
-    const transcript = event.results?.[0]?.[0]?.transcript || '';
+    window.clearTimeout(assistantRecognitionCompletionTimer);
+    assistantRecognitionCompletionTimer = null;
     assistantVoiceRecognition = null;
     setAssistantListening(false);
-    setVoiceMenuStatus('', true);
+    setVoiceMenuStatus('Processando solicitação…', false);
     handleAssistantTranscript(transcript, { confirmationOnly });
+  };
+  setAssistantListening(true);
+  setVoiceMenuStatus('Preparando o microfone…', false);
+  recognition.onstart = () => {
+    if (assistantVoiceRecognition === recognition) setVoiceMenuStatus(pendingAssistantAction === 'family-call' ? 'Ouvindo o nome do contato…' : confirmationOnly ? 'Ouvindo a confirmação da ligação…' : 'Ouvindo… pergunte sobre medicamentos, agenda, UBS ou família.', false);
+  };
+  recognition.onresult = (event) => {
+    if (settled || assistantVoiceRecognition !== recognition) return;
+    transcript = event.results?.[event.resultIndex || 0]?.[0]?.transcript || '';
+    if (!transcript) return;
+    assistantRecognitionCompletionTimer = window.setTimeout(finishResult, 1500);
+    try { recognition.stop(); } catch { /* O navegador já pode estar encerrando a escuta. */ }
   };
   recognition.onerror = (event) => {
     if (settled) return;
+    if (transcript) { finishResult(); return; }
     settled = true;
     assistantVoiceRecognition = null;
     setAssistantListening(false);
+    if ((event.error === 'no-speech' || event.error === 'aborted') && retryFollowup()) return;
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') assistantMicrophoneReady = false;
     const answer = event.error === 'not-allowed' || event.error === 'service-not-allowed'
-      ? { text: 'O microfone não foi autorizado. Use os botões Ouvir ou tente novamente.' }
+      ? { text: 'O navegador bloqueou o reconhecimento de voz. Confira a permissão do microfone nas configurações do navegador e tente novamente.' }
       : { text: 'Não foi possível ouvir. Toque em Falar novamente para tentar.' };
     showAssistantResponse(answer);
     setVoiceMenuStatus(answer.text, false);
   };
   recognition.onend = () => {
     if (!settled && assistantVoiceRecognition === recognition) {
+      if (transcript) { finishResult(); return; }
+      settled = true;
       assistantVoiceRecognition = null;
       setAssistantListening(false);
+      if (retryFollowup()) return;
       const answer = { text: 'Não foi possível ouvir. Toque em Falar novamente para tentar.' };
       showAssistantResponse(answer);
       setVoiceMenuStatus(answer.text, false);
@@ -382,6 +592,7 @@ function startAssistantVoiceRecognition({ confirmationOnly = false } = {}) {
   } catch {
     assistantVoiceRecognition = null;
     setAssistantListening(false);
+    if (retryFollowup()) return;
     const answer = { text: 'O reconhecimento de voz não está disponível agora. Use os botões Ouvir.' };
     showAssistantResponse(answer);
     setVoiceMenuStatus(answer.text, false);
@@ -474,6 +685,7 @@ function syncFirstDoseSchedule() {
 }
 
 function calculateCurrentSchedule(showError = true) {
+  calculatedTimes = [];
   const interval = getActualInterval();
   if (!firstTimeInput.value || !interval) {
     if (showError) {
@@ -522,9 +734,13 @@ function renderHome() {
   const medicineTitle = document.querySelector('#medicine-title');
   const medicineKicker = document.querySelector('#home-view .medicine-card .card-kicker');
   medicineTitle.textContent = medication ? medication.name : 'Sem lembretes';
+  const reminderImage = document.querySelector('.medicine-icon-image');
+  const photo = medicationPhotoSource(medication);
+  reminderImage.src = photo || '/icons/capsule-realistic.png';
+  reminderImage.classList.toggle('has-medication-photo', Boolean(photo));
   medicineKicker.textContent = 'Próximo medicamento';
   document.querySelector('#home-reminder-details').innerHTML = medication
-    ? `<span class="summary-dose">${escapeHtml(medication.dosage)}</span><strong>Hoje, às ${escapeHtml(reminder.time)}</strong>`
+    ? `<span class="summary-dose">${escapeHtml(medication.dosage)}</span><strong>${reminderDayLabel(reminder) === 'amanhã' ? 'Amanhã' : reminderDayLabel(reminder) === 'hoje' ? 'Hoje' : 'Em breve'}, às ${escapeHtml(reminder.time)}</strong>`
     : 'Não há outro lembrete programado para agora.';
   document.querySelector('.focus-label').innerHTML = `<span aria-hidden="true">●</span> Próximo lembrete${reminder ? ` · ${reminderDayLabel(reminder)}` : ''}`;
   const appointment = [...(state.appointments ?? [])]
@@ -532,15 +748,18 @@ function renderHome() {
     .sort((first, second) => `${first.date}${first.time}`.localeCompare(`${second.date}${second.time}`))[0];
   const appointmentTitle = document.querySelector('#home-appointment-title');
   const appointmentDetails = document.querySelector('#home-appointment-details');
+  const appointmentStatus = document.querySelector('#home-appointment-status');
   if (appointment) {
     const calendar = formatAppointmentDate(appointment.date);
     appointmentTitle.textContent = appointment.title
       .replace(/^Consulta\s+com\s+/i, '')
       .replace(/^Exame\s+de\s+/i, '');
     appointmentDetails.textContent = `${calendar.day} ${calendar.month} · ${appointment.time}`;
+    appointmentStatus.textContent = appointment.status === 'scheduled' ? 'Agendado' : '';
   } else {
     appointmentTitle.textContent = 'Sem consulta marcada';
     appointmentDetails.textContent = 'Organize sua agenda';
+    appointmentStatus.textContent = '';
   }
   const total = getReminderCount(state);
   document.querySelector('#daily-summary').innerHTML = `<strong>Hoje:</strong> ${total} ${total === 1 ? 'lembrete programado' : 'lembretes programados'}.`;
@@ -561,7 +780,8 @@ function renderMedicationList() {
     const period = medication.startDate || medication.endDate
       ? `Período informado: ${medication.startDate || 'não informado'} a ${medication.endDate || 'não informado'}.` : '';
     const programming = [frequencyLabel(medication.frequency || ''), intervalLabel(medication.intervalHours || '')].filter(Boolean).join(' ');
-    return `<article class="medication-item"><span class="medication-item-icon" aria-hidden="true"><img class="list-capsule-image" src="/icons/capsule-realistic.png" alt="" /></span><div>
+    const photo = medicationPhotoSource(medication);
+    return `<article class="medication-item"><span class="medication-item-icon" aria-hidden="true"><img class="list-capsule-image${photo ? ' has-medication-photo' : ''}" src="${photo ? escapeHtml(photo) : '/icons/capsule-realistic.png'}" alt="" /></span><div>
       <strong>${escapeHtml(medication.name)} · ${escapeHtml(medication.dosage)}</strong>
       <p>${medication.firstDoseStatus === 'not-taken' ? 'Aguardando informação da primeira dose para programar os lembretes.' : `Horários de lembrete: ${medication.times.map(escapeHtml).join(', ')}.`}</p>
       ${period ? `<p>${escapeHtml(period)}</p>` : ''}
@@ -569,7 +789,7 @@ function renderMedicationList() {
       ${medication.notes ? `<p class="notes">${escapeHtml(medication.notes)}</p>` : ''}
       <div class="medication-item-actions">
         <button class="medication-list-action find-medication" type="button" data-find-medication="${escapeHtml(medication.name)}">Encontrar unidades</button>
-        <button class="medication-list-action edit-medication" type="button" data-edit-medication="${escapeHtml(medication.id)}">Editar programação</button>
+        <button class="medication-list-action edit-medication" type="button" data-edit-medication="${escapeHtml(medication.id)}">Editar programação e foto</button>
       </div>
     </div></article>`;
   }).join('');
@@ -845,14 +1065,14 @@ function renderAppointments() {
     .filter((appointment) => appointmentIsFuture(appointment))
     .sort((first, second) => `${first.date}${first.time}`.localeCompare(`${second.date}${second.time}`));
   if (!appointments.length) {
-    list.innerHTML = '<p class="empty-state">Nenhuma consulta ou exame demonstrativo cadastrado.</p>';
+    list.innerHTML = '<p class="empty-state">Nenhuma consulta ou exame cadastrado.</p>';
     return;
   }
   list.innerHTML = appointments.map((appointment) => {
     const calendar = formatAppointmentDate(appointment.date);
     return `<article class="appointment-card"><time datetime="${escapeHtml(appointment.date)}"><strong>${escapeHtml(calendar.day)}</strong><span>${escapeHtml(calendar.month)}</span></time><div>
       <strong>${escapeHtml(appointment.title)}</strong><p>${escapeHtml(appointment.time)} · ${escapeHtml(appointment.location)}</p>
-      <span class="appointment-reminder">● Lembrete ativado · demonstração</span>
+      <span class="appointment-reminder">● Lembrete ativado</span>
       ${appointment.notes ? `<small>${escapeHtml(appointment.notes)}</small>` : ''}
       <button class="appointment-call-button" type="button" data-call-appointment="${escapeHtml(appointment.id)}">Simular ligação de lembrete</button>
     </div></article>`;
@@ -919,29 +1139,37 @@ function renderFamily() {
     ? `<span class="family-status-icon pending" aria-hidden="true">!</span><div><strong>Próximo lembrete</strong><p>${escapeHtml(medication?.name || 'Medicamento')} · ${escapeHtml(reminder.time)} · ${escapeHtml(reminderDayLabel(reminder))}.</p></div>`
     : '<div><strong>Sem próximos lembretes</strong></div>';
   const contacts = state.familyContacts ?? [];
-  document.querySelector('#family-contact-list').innerHTML = contacts.length ? contacts.map((contact) => `<article class="family-contact-card"><span aria-hidden="true">●</span><div><strong>${escapeHtml(contact.name)}</strong><p>${escapeHtml(contact.relationship)}${contact.phone ? ` · ${escapeHtml(contact.phone)}` : ' · contato demonstrativo sem telefone real'}</p></div><small>Autorizado<br />· demonstração</small></article>`).join('') : '<p class="empty-state">Nenhum familiar demonstrativo vinculado.</p>';
+  document.querySelector('#family-contact-list').innerHTML = contacts.length ? contacts.map((contact) => `<article class="family-contact-card"><span aria-hidden="true">●</span><div><strong>${escapeHtml(contact.name)}</strong><p>${escapeHtml(contact.relationship)}${contact.phone ? ` · ${escapeHtml(contact.phone)}` : ' · telefone não cadastrado'}</p></div><small>Autorizado</small></article>`).join('') : '<p class="empty-state">Nenhum familiar vinculado.</p>';
 }
 
-function render() { renderHome(); renderMedicationList(); renderHistory(); renderCallHistory(); renderAppointments(); renderUbs(); renderFamily(); }
+function renderCallRecipient() {
+  const recipient = state.callRecipient;
+  document.querySelector('#call-recipient-summary').textContent = recipient?.name && recipient?.phone
+    ? `${recipient.name} · ${recipient.phone}` : 'Nenhum contato cadastrado.';
+  callRecipientForm.elements.name.value = recipient?.name || '';
+  callRecipientForm.elements.phone.value = recipient?.phone || '';
+}
+
+function render() { renderHome(); renderMedicationList(); renderHistory(); renderCallHistory(); renderAppointments(); renderUbs(); renderFamily(); renderCallRecipient(); }
 function showView(view) {
   const finder = view === 'finder';
   const medications = view === 'medications';
   const consultations = view === 'consultations';
   const family = view === 'family';
-  const home = !finder && !medications && !consultations && !family;
+  const profile = view === 'profile';
+  const home = !finder && !medications && !consultations && !family && !profile;
   homeView.hidden = !home;
   medicationsView.hidden = !medications;
   finderView.hidden = !finder;
   consultationsView.hidden = !consultations;
   familyView.hidden = !family;
+  document.querySelector('#profile-view').hidden = !profile;
   welcome.hidden = !home;
-  const activeNavigation = finder ? 'finder' : medications ? 'medications' : consultations ? 'consultations' : family ? 'family' : 'home';
-  document.querySelectorAll('.bottom-nav [data-view]').forEach((button) => {
-    const active = button.dataset.view === activeNavigation;
-    button.classList.toggle('active', active);
-    if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+  document.querySelectorAll('[data-nav]').forEach((button) => {
+    if (button.dataset.nav === view) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
   });
-  const pageTitles = { home: 'Início', medications: 'Meus medicamentos', finder: 'Encontrar medicamentos', consultations: 'Consultas e exames', family: 'Minha família' };
+  const pageTitles = { home: 'Início', medications: 'Meus medicamentos', finder: 'Encontrar medicamentos', consultations: 'Consultas e exames', family: 'Minha família', profile: 'Perfil' };
   document.title = `Cuidar+ | ${pageTitles[view] || pageTitles.home}`;
   document.querySelector('#conteudo').focus({ preventScroll: true });
   window.scrollTo({ top: 0, behavior: 'auto' });
@@ -987,6 +1215,8 @@ function setCallListeningStatus(message = '', hidden = !message) {
 }
 
 function stopVoiceRecognition() {
+  window.clearTimeout(callRecognitionTimeout);
+  callRecognitionTimeout = null;
   if (voiceRecognition) {
     const currentRecognition = voiceRecognition;
     voiceRecognition = null;
@@ -1010,6 +1240,7 @@ function recordCallEvent(event, extra = {}) {
 }
 
 function speakCallText(message, onend) {
+  const sequence = ++callSpeechSequence;
   callSimulationMessage.textContent = message;
   if (!('speechSynthesis' in window)) {
     onend?.();
@@ -1020,16 +1251,17 @@ function speakCallText(message, onend) {
   speech.lang = 'pt-BR';
   speech.rate = 0.92;
   speech.onend = () => {
-    if (!callSimulation.hidden) onend?.();
+    if (!callSimulation.hidden && sequence === callSpeechSequence) onend?.();
   };
   speech.onerror = () => {
-    if (!callSimulation.hidden) onend?.();
+    if (!callSimulation.hidden && sequence === callSpeechSequence) onend?.();
   };
   window.speechSynthesis.speak(speech);
   return true;
 }
 
 function askIfUnderstood() {
+  confirmSimulatedCallButton.hidden = false;
   speakCallText('Você entendeu o lembrete?', startVoiceRecognition);
 }
 
@@ -1041,14 +1273,16 @@ function speakCallReminder() {
 function retryVoiceRecognition() {
   recognitionAttempts += 1;
   if (recognitionAttempts > MAX_QUESTION_REPETITIONS) {
-    setCallListeningStatus('Não foi possível entender. Toque em Encerrar.', false);
+    setCallListeningStatus('Não foi possível entender. Se você entendeu, toque em “Sim, entendi”.', false);
     return;
   }
   askIfUnderstood();
 }
 
 function confirmReminderUnderstanding() {
-  if (!isReminderCall()) return;
+  if (!isReminderCall() || !callAnswered || callConfirmationDone) return;
+  callConfirmationDone = true;
+  confirmSimulatedCallButton.hidden = true;
   stopVoiceRecognition();
   if (activeCallKind === 'medication' && activeCallReminder) {
     state = acknowledgeReminderUnderstanding(state, activeCallReminder);
@@ -1060,16 +1294,19 @@ function confirmReminderUnderstanding() {
 }
 
 function handleVoiceResponse(transcript) {
-  const response = String(transcript).toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[.,!?]/g, '').trim();
-  if (/^(sim|entendi|entendi sim)$/.test(response)) return confirmReminderUnderstanding();
+  if (isReminderUnderstood(transcript)) return confirmReminderUnderstanding();
   retryVoiceRecognition();
 }
 
 function startVoiceRecognition() {
   if (callSimulation.hidden || !isReminderCall() || !callAnswered) return;
+  if (!window.isSecureContext) {
+    setCallListeningStatus('Para usar voz no celular, abra o Cuidar+ em um endereço https://. Você também pode tocar em “Sim, entendi”.', false);
+    return;
+  }
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Recognition) {
-    setCallListeningStatus('Voz não disponível. Toque em Encerrar.', false);
+    setCallListeningStatus('Voz não disponível. Se você entendeu, toque em “Sim, entendi”.', false);
     return;
   }
   stopVoiceRecognition();
@@ -1080,9 +1317,15 @@ function startVoiceRecognition() {
   recognition.interimResults = false;
   recognition.maxAlternatives = 1;
   let settled = false;
-  setCallListeningStatus('Ouvindo…', false);
+  setCallListeningStatus('Preparando o microfone…', false);
+  recognition.onstart = () => {
+    if (voiceRecognition === recognition) setCallListeningStatus('Ouvindo… Diga sim ou toque em “Sim, entendi”.', false);
+  };
   recognition.onresult = (event) => {
+    if (settled || voiceRecognition !== recognition) return;
     settled = true;
+    window.clearTimeout(callRecognitionTimeout);
+    callRecognitionTimeout = null;
     const transcript = event.results?.[0]?.[0]?.transcript || '';
     voiceRecognition = null;
     setCallListeningStatus();
@@ -1091,27 +1334,37 @@ function startVoiceRecognition() {
   recognition.onerror = (event) => {
     if (settled) return;
     settled = true;
+    window.clearTimeout(callRecognitionTimeout);
+    callRecognitionTimeout = null;
     voiceRecognition = null;
     if (event.error === 'no-speech') {
       retryVoiceRecognition();
       return;
     }
     const message = event.error === 'not-allowed' || event.error === 'service-not-allowed'
-      ? 'Microfone não autorizado. Toque em Encerrar.'
-      : 'Não foi possível ouvir. Toque em Encerrar.';
+      ? 'Microfone não autorizado. Se você entendeu, toque em “Sim, entendi”.'
+      : 'Não foi possível ouvir. Se você entendeu, toque em “Sim, entendi”.';
     setCallListeningStatus(message, false);
   };
   recognition.onend = () => {
     if (!settled && voiceRecognition === recognition) {
+      window.clearTimeout(callRecognitionTimeout);
+      callRecognitionTimeout = null;
       voiceRecognition = null;
       retryVoiceRecognition();
     }
   };
   try {
     recognition.start();
+    callRecognitionTimeout = window.setTimeout(() => {
+      if (voiceRecognition !== recognition || settled) return;
+      settled = true;
+      stopVoiceRecognition();
+      setCallListeningStatus('Não foi possível ouvir. Se você entendeu, toque em “Sim, entendi”.', false);
+    }, 15000);
   } catch {
     voiceRecognition = null;
-    setCallListeningStatus('Voz não disponível. Toque em Encerrar.', false);
+    setCallListeningStatus('Voz não disponível. Se você entendeu, toque em “Sim, entendi”.', false);
   }
 }
 
@@ -1121,6 +1374,8 @@ function openCallSimulation(kind = 'medication', appointmentId = null) {
   activeCallReminder = kind === 'medication' ? getUpcomingReminder() : null;
   recognitionAttempts = 0;
   callAnswered = false;
+  callConfirmationDone = false;
+  confirmSimulatedCallButton.hidden = true;
   setCallListeningStatus();
   answerSimulatedCallButton.hidden = !isReminderCall(kind);
   callSimulationRecipient.textContent = kind === 'ubs' ? 'Chamando UBS — simulação' : kind === 'acs' ? 'Chamando ACS — simulação' : 'Chamada simulada para Maria';
@@ -1135,6 +1390,7 @@ function openCallSimulation(kind = 'medication', appointmentId = null) {
 
 function closeCallSimulation(outcome = 'call-ended', { alreadyRecorded = false } = {}) {
   if (!activeCallKind) return;
+  callSpeechSequence++;
   stopVoiceRecognition();
   if (!alreadyRecorded) {
     if (!isReminderCall()) {
@@ -1162,10 +1418,68 @@ function addScheduleField() {
   scheduleFields.append(label);
   input.focus();
 }
+const medicationPhotoInput = document.querySelector('#medication-photo');
+const medicationPhotoPreview = document.querySelector('#medication-photo-preview');
+const removeMedicationPhotoButton = document.querySelector('#remove-medication-photo');
+let existingMedicationPhoto = '';
+let medicationPhotoPreviewUrl = '';
+
+function medicationPhotoSource(medication) {
+  const photo = medication?.photo || '';
+  return /^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(photo) ? photo : '';
+}
+
+function showMedicationPhotoPreview(source) {
+  if (medicationPhotoPreviewUrl) URL.revokeObjectURL(medicationPhotoPreviewUrl);
+  medicationPhotoPreviewUrl = '';
+  if (source instanceof File) {
+    medicationPhotoPreviewUrl = URL.createObjectURL(source);
+    source = medicationPhotoPreviewUrl;
+  }
+  medicationPhotoPreview.hidden = !source;
+  removeMedicationPhotoButton.hidden = !source;
+  if (source) medicationPhotoPreview.src = source;
+  else medicationPhotoPreview.removeAttribute('src');
+}
+
+function resizeMedicationPhoto(file) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return Promise.reject(new Error('Escolha uma imagem JPG, PNG ou WebP.'));
+  if (file.size > 10 * 1024 * 1024) return Promise.reject(new Error('Escolha uma imagem de até 10 MB.'));
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      try {
+        const scale = Math.min(1, 400 / Math.max(image.naturalWidth, image.naturalHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.75));
+      } catch {
+        reject(new Error('Não foi possível preparar a foto. Escolha outra imagem.'));
+      } finally { URL.revokeObjectURL(url); }
+    };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Não foi possível abrir a foto. Escolha outra imagem.')); };
+    image.src = url;
+  });
+}
+
+medicationPhotoInput.addEventListener('change', () => {
+  showMedicationPhotoPreview(medicationPhotoInput.files[0] || existingMedicationPhoto);
+});
+removeMedicationPhotoButton.addEventListener('click', () => {
+  medicationPhotoInput.value = '';
+  existingMedicationPhoto = '';
+  showMedicationPhotoPreview('');
+});
 function resetProgramming() {
   editingMedicationId = null;
+  editingScheduleSnapshot = null;
   calculatedTimes = [];
   medicationForm.reset();
+  existingMedicationPhoto = '';
+  showMedicationPhotoPreview('');
   setScheduleFields([]);
   frequencyInput.value = '';
   intervalInput.value = '';
@@ -1188,10 +1502,21 @@ function setProgrammingValue(value, input, customInput) {
   }
 }
 
+function medicationScheduleSnapshot(formData = new FormData(medicationForm)) {
+  return JSON.stringify({
+    frequency: getStoredFrequency(), interval: getStoredInterval(),
+    firstDoseStatus: selectedFirstDoseStatus(), firstTime: firstTimeInput.value,
+    times: formData.getAll('times')
+  });
+}
+
 function startEditingMedication(medicationId) {
   const medication = getMedication(state, medicationId);
   if (!medication) return;
   editingMedicationId = medicationId;
+  medicationPhotoInput.value = '';
+  existingMedicationPhoto = medicationPhotoSource(medication);
+  showMedicationPhotoPreview(existingMedicationPhoto);
   medicationForm.elements.name.value = medication.name;
   medicationForm.elements.dosage.value = medication.dosage;
   medicationForm.elements.startDate.value = medication.startDate || '';
@@ -1213,8 +1538,9 @@ function startEditingMedication(medicationId) {
   } else {
     calculatedSchedule.hidden = true;
   }
+  editingScheduleSnapshot = medicationScheduleSnapshot();
   cancelEditButton.hidden = false;
-  medicationForm.querySelector('[type="submit"]').textContent = 'Salvar alterações de horários';
+  medicationForm.querySelector('[type="submit"]').textContent = 'Salvar alterações';
   document.querySelector('.medicine-form-panel').open = true;
   medicationForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -1226,13 +1552,12 @@ fontToggle.addEventListener('click', () => {
   showToast(enabled ? 'Texto aumentado.' : 'Texto no tamanho padrão.');
 });
 voiceMenuButton.addEventListener('click', () => {
-  if (assistantVoiceRecognition) {
+  if (assistantVoiceRecognition || assistantPermissionPending) {
     stopAssistantVoiceRecognition();
     setVoiceMenuStatus('Assistente de voz interrompido. Use os botões Ouvir quando quiser.', false);
     return;
   }
-  pendingAssistantAction = null;
-  startAssistantVoiceRecognition();
+  startAssistantVoiceRecognition({ confirmationOnly: Boolean(pendingAssistantAction) });
 });
 homeVoiceMenuButton.addEventListener('click', () => voiceMenuButton.click());
 document.querySelector('[data-read-page]').addEventListener('click', () => {
@@ -1248,8 +1573,18 @@ voiceAssistantRepeatButton.addEventListener('click', () => {
   speakAssistantResponse({ text: lastAssistantResponse, requiresCallConfirmation: pendingAssistantAction === 'ubs-call' });
 });
 voiceAssistantRetryButton.addEventListener('click', () => {
+  startAssistantVoiceRecognition({ confirmationOnly: Boolean(pendingAssistantAction) });
+});
+voiceAssistantCloseButton.addEventListener('click', () => {
+  assistantSpeechSequence++;
+  window.clearInterval(assistantSpeechMonitor);
+  assistantSpeechMonitor = null;
+  stopAssistantVoiceRecognition();
   pendingAssistantAction = null;
-  startAssistantVoiceRecognition();
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  voiceAssistantResponse.hidden = true;
+  setVoiceMenuStatus('', true);
+  if (assistantReturnFocus?.getClientRects().length) assistantReturnFocus.focus();
 });
 voiceAssistantConfirmCallButton.addEventListener('click', confirmAssistantUbsCall);
 voiceAssistantCancelCallButton.addEventListener('click', () => {
@@ -1258,6 +1593,14 @@ voiceAssistantCancelCallButton.addEventListener('click', () => {
   speakAssistantResponse({ text: 'Ligação cancelada.' });
 });
 document.querySelectorAll('[data-view]').forEach((element) => element.addEventListener('click', () => showView(element.dataset.view)));
+document.querySelector('[data-open-history]').addEventListener('click', () => {
+  showView('medications');
+  document.querySelector('#medication-history-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+document.querySelector('[data-open-emergency]').addEventListener('click', () => {
+  showView('family');
+  document.querySelector('#emergency-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
 document.querySelectorAll('[data-demo-action]').forEach((element) => element.addEventListener('click', () => showFutureMessage(element.dataset.demoAction)));
 document.querySelectorAll('[data-open-medicine-finder]').forEach((button) => button.addEventListener('click', () => {
   focusMedicineFinder();
@@ -1277,6 +1620,7 @@ answerSimulatedCallButton.addEventListener('click', () => {
   answerSimulatedCallButton.hidden = true;
   speakCallReminder();
 });
+confirmSimulatedCallButton.addEventListener('click', confirmReminderUnderstanding);
 document.querySelector('#end-simulated-call').addEventListener('click', () => {
   closeCallSimulation('call-ended');
   showToast('Ligação simulada encerrada.');
@@ -1304,32 +1648,48 @@ customIntervalInput.addEventListener('change', () => {
 firstTimeInput.addEventListener('change', () => {
   if (getActualInterval()) calculateCurrentSchedule(false);
 });
-medicationForm.addEventListener('submit', (event) => {
+medicationForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  const submitButton = medicationForm.querySelector('[type="submit"]');
+  if (submitButton.disabled) return;
+  submitButton.disabled = true;
+  medicationForm.inert = true;
+  document.querySelector('#medication-list').inert = true;
   const formData = new FormData(medicationForm);
   formMessage.hidden = true;
   try {
     const scheduleValues = formData.getAll('times');
     const automaticSchedule = calculatedTimes.length > 0 && JSON.stringify(scheduleValues) === JSON.stringify(calculatedTimes);
     const firstDoseStatus = selectedFirstDoseStatus();
-    if (!getStoredFrequency() || !getActualInterval()) {
+    const previous = editingMedicationId ? getMedication(state, editingMedicationId) : null;
+    const preserveSchedule = Boolean(previous && editingScheduleSnapshot === medicationScheduleSnapshot(formData));
+    if (!preserveSchedule && (!getStoredFrequency() || !getActualInterval())) {
       throw new Error('Informe a frequência e o intervalo exatamente como constam na receita.');
     }
-    if (firstDoseStatus === 'now' && !calculatedTimes.length) {
+    if (!preserveSchedule && firstDoseStatus === 'now' && !automaticSchedule) {
       throw new Error('Confira os horários calculados antes de salvar.');
     }
     const values = {
-      name: formData.get('name'), dosage: formData.get('dosage'), times: formData.getAll('times'),
+      name: formData.get('name'), dosage: formData.get('dosage'), times: preserveSchedule ? previous.times : scheduleValues,
       startDate: formData.get('startDate'), endDate: formData.get('endDate'), notes: formData.get('notes'),
-      frequency: getStoredFrequency(), intervalHours: getStoredInterval(), firstTime: firstTimeInput.value, firstDoseStatus, automaticSchedule
+      frequency: getStoredFrequency(), intervalHours: getStoredInterval(), firstTime: firstTimeInput.value,
+      firstDoseStatus: preserveSchedule ? previous.firstDoseStatus : firstDoseStatus,
+      automaticSchedule: preserveSchedule || automaticSchedule, preserveSchedule,
+      photo: medicationPhotoInput.files[0] ? await resizeMedicationPhoto(medicationPhotoInput.files[0]) : existingMedicationPhoto
     };
-    state = editingMedicationId ? updateMedication(state, editingMedicationId, values) : addMedication(state, values);
-    const message = editingMedicationId ? 'Programação de lembretes atualizada.' : 'Medicamento cadastrado no modo demonstração.';
-    saveState(); resetProgramming(); render();
+    const nextState = editingMedicationId ? updateMedication(state, editingMedicationId, values) : addMedication(state, values);
+    const message = editingMedicationId ? 'Medicamento atualizado.' : 'Medicamento cadastrado no modo demonstração.';
+    try { localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(nextState)); }
+    catch { throw new Error('Não foi possível salvar no aparelho. Verifique o espaço disponível e tente novamente.'); }
+    state = nextState; resetProgramming(); render();
     showToast(message);
   } catch (error) {
     formMessage.textContent = error.message;
     formMessage.hidden = false;
+  } finally {
+    submitButton.disabled = false;
+    medicationForm.inert = false;
+    document.querySelector('#medication-list').inert = false;
   }
 });
 cancelEditButton.addEventListener('click', resetProgramming);
@@ -1376,6 +1736,23 @@ familyContactForm.addEventListener('submit', (event) => {
   } catch (error) {
     familyContactMessage.textContent = error.message;
     familyContactMessage.hidden = false;
+  }
+});
+callRecipientForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  callRecipientMessage.hidden = true;
+  const formData = new FormData(callRecipientForm);
+  try {
+    const updated = updateCallRecipient(state, { name: formData.get('name'), phone: formData.get('phone') });
+    localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(updated));
+    state = updated;
+    renderCallRecipient();
+    callRecipientForm.closest('details').open = false;
+    showToast('Contato salvo neste aparelho.');
+  } catch (error) {
+    callRecipientMessage.textContent = error instanceof Error && error.name === 'Error'
+      ? error.message : 'Não foi possível salvar o contato neste aparelho.';
+    callRecipientMessage.hidden = false;
   }
 });
 ubsForm.addEventListener('submit', (event) => {
